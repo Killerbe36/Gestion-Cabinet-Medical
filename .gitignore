@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+
+# Unapplied migration backup outside the app migration directories
+0002_before_fix.py
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+
+# Local database, uploads, and logs
+*.sqlite3
+*.sqlite3-*
+media/
+*.log
+
+# Test and editor artifacts
+.coverage
+.pytest_cache/
+.vscode/
+.idea/

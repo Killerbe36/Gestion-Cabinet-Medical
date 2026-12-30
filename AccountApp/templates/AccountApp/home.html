@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Medical Cabinet</title>
+    <style>
+        :root { font-family: system-ui, sans-serif; color: #172b4d; background: #f3f6fa; }
+        * { box-sizing: border-box; }
+        body { min-height: 100vh; margin: 0; padding: 1.25rem; }
+        header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; max-width: 68rem; margin: 0 auto; padding: 1rem 0; }
+        header strong { font-size: 1.1rem; }
+        .account { display: flex; align-items: center; gap: .85rem; }
+        main { max-width: 68rem; margin: 3rem auto; padding: 2rem; background: #fff; border: 1px solid #e1e8f0; border-radius: 1rem; }
+        button, .button { display: inline-block; padding: .65rem 1rem; border: 0; border-radius: .45rem; background: #175cd3; color: #fff; font: inherit; text-decoration: none; cursor: pointer; }
+        button { background: #475467; }
+        @media (max-width: 30rem) { header { align-items: flex-start; flex-direction: column; } }
+    </style>
+</head>
+<body>
+<header>
+    <strong>Medical Cabinet</strong>
+    <nav class="account" aria-label="Account">
+        {% if user.is_authenticated %}
+            <span>Signed in as <strong>{{ user.username }}</strong></span>
+            <form method="post" action="{% url 'logout' %}">
+                {% csrf_token %}
+                <button type="submit">Log out</button>
+            </form>
+        {% else %}
+            <a class="button" href="{% url 'login' %}">Log in</a>
+            <a href="{% url 'register' %}">Register</a>
+        {% endif %}
+    </nav>
+</header>
+<main>
+    <h1>Medical Cabinet</h1>
+    <p>Manage your medical cabinet through the administration area.</p>
+    {% if user.is_authenticated and user.is_staff %}
+        <a class="button" href="{% url 'admin:index' %}">Open administration</a>
+    {% endif %}
+</main>
+</body>
+</html>

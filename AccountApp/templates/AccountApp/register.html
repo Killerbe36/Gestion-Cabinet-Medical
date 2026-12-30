@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Patient registration | Medical Cabinet</title>
+    <style>
+        :root { color-scheme: light; font-family: system-ui, sans-serif; color: #172b4d; background: #f3f6fa; }
+        * { box-sizing: border-box; }
+        body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 1.25rem; }
+        main { width: min(100%, 38rem); padding: 2rem; background: #fff; border: 1px solid #e1e8f0; border-radius: 1rem; box-shadow: 0 1rem 2.5rem #172b4d12; }
+        h1 { margin: 0 0 .4rem; font-size: 1.7rem; }
+        p { color: #52657d; line-height: 1.5; }
+        .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 1.5rem; }
+        .field { min-width: 0; }
+        .field label { display: block; margin-bottom: .4rem; font-weight: 600; }
+        .field input { width: 100%; padding: .7rem; border: 1px solid #bdc9d8; border-radius: .45rem; font: inherit; }
+        .field input:focus { outline: 3px solid #2563eb30; border-color: #2563eb; }
+        .errors { margin: .35rem 0 0; color: #b42318; font-size: .9rem; }
+        .non-field-errors { padding: .75rem 1rem; border-radius: .45rem; background: #fff1f0; color: #b42318; }
+        button { width: 100%; margin-top: 1.4rem; padding: .8rem; border: 0; border-radius: .45rem; background: #175cd3; color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
+        button:hover { background: #1249a8; }
+        .login-link { margin: 1.25rem 0 0; text-align: center; }
+        a { color: #175cd3; }
+        @media (max-width: 36rem) {
+            main { padding: 1.4rem; }
+            .fields { grid-template-columns: 1fr; gap: .8rem; }
+        }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Create your patient account</h1>
+    <p>Enter your details to register with the Medical Cabinet.</p>
+    <form method="post">
+        {% csrf_token %}
+        {% if form.non_field_errors %}
+            <div class="non-field-errors" role="alert">
+                {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+            </div>
+        {% endif %}
+        <div class="fields">
+            {% for field in form %}
+                <div class="field">
+                    {{ field.label_tag }}
+                    {{ field }}
+                    {% for error in field.errors %}
+                        <p class="errors" role="alert">{{ error }}</p>
+                    {% endfor %}
+                </div>
+            {% endfor %}
+        </div>
+        <button type="submit">Register</button>
+    </form>
+    <p class="login-link">Already have an account? <a href="{% url 'login' %}">Login</a></p>
+</main>
+</body>
+</html>

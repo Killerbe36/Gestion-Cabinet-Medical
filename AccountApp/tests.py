@@ -2,11 +2,12 @@ from datetime import timedelta
 
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
+from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser, Group
 from django.core.exceptions import ValidationError
 from django.contrib.auth.models import Permission
 from django.urls import reverse
-from django.test import RequestFactory
+from django.test import Client, RequestFactory
 from django.test import TestCase
 from django.utils import timezone
 
@@ -740,3 +741,332 @@ class AccountAdminPermissionTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.staff.refresh_from_db()
         self.assertTrue(self.staff.check_password(new_password))
+
+
+class AuthenticationFlowTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='login-user',
+            password='Login-password-123!',
+        )
+
+    def test_login_page_loads_with_username_password_and_csrf_fields(self):
+        response = self.client.get(reverse('login'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="username"')
+        self.assertContains(response, 'name="password"')
+        self.assertContains(response, 'name="csrfmiddlewaretoken"')
+
+    def test_valid_credentials_authenticate_and_use_configured_redirect(self):
+        response = self.client.post(
+            reverse('login'),
+            {'username': self.user.username, 'password': 'Login-password-123!'},
+        )
+
+        self.assertRedirects(response, reverse('home'))
+        self.assertEqual(
+            str(self.client.session['_auth_user_id']),
+            str(self.user.pk),
+        )
+
+    def test_invalid_credentials_show_form_error(self):
+        response = self.client.post(
+            reverse('login'),
+            {'username': self.user.username, 'password': 'incorrect'},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context['form'].non_field_errors())
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_safe_next_parameter_is_honored(self):
+        response = self.client.post(
+            reverse('login'),
+            {
+                'username': self.user.username,
+                'password': 'Login-password-123!',
+                'next': '/appointments/overview/',
+            },
+        )
+
+        self.assertRedirects(
+            response,
+            '/appointments/overview/',
+            fetch_redirect_response=False,
+        )
+
+    def test_unsafe_next_parameter_uses_configured_redirect(self):
+        response = self.client.post(
+            reverse('login'),
+            {
+                'username': self.user.username,
+                'password': 'Login-password-123!',
+                'next': 'https://attacker.example/',
+            },
+        )
+
+        self.assertRedirects(response, reverse('home'))
+
+    def test_logout_post_clears_session_and_uses_configured_redirect(self):
+        self.user.is_staff = True
+        self.user.is_superuser = True
+        self.user.save(update_fields=['is_staff', 'is_superuser'])
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.get(reverse('admin:index')).status_code, 200)
+
+        response = self.client.post(reverse('logout'))
+
+        self.assertRedirects(response, reverse('login'))
+        self.assertNotIn('_auth_user_id', self.client.session)
+        protected_response = self.client.get(reverse('admin:index'))
+        self.assertEqual(protected_response.status_code, 302)
+        self.assertEqual(
+            protected_response.url,
+            '/admin/login/?next=/admin/',
+        )
+
+    def test_logout_get_is_rejected_without_clearing_session(self):
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse('logout'))
+
+        self.assertEqual(response.status_code, 405)
+        self.assertIn('_auth_user_id', self.client.session)
+
+    def test_admin_pages_redirect_unauthenticated_users_to_login(self):
+        response = self.client.get(reverse('admin:index'))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response.url,
+            '/admin/login/?next=/admin/',
+        )
+
+    def test_home_shows_login_or_authenticated_account_controls(self):
+        anonymous_response = self.client.get(reverse('home'))
+        self.assertContains(anonymous_response, reverse('login'))
+        self.assertNotContains(anonymous_response, reverse('logout'))
+
+        self.client.force_login(self.user)
+        authenticated_response = self.client.get(reverse('home'))
+        self.assertContains(authenticated_response, self.user.username)
+        self.assertContains(authenticated_response, reverse('logout'))
+        self.assertContains(
+            authenticated_response,
+            'name="csrfmiddlewaretoken"',
+        )
+
+    def test_login_and_logout_posts_require_csrf_tokens(self):
+        csrf_client = Client(enforce_csrf_checks=True)
+        login_response = csrf_client.post(
+            reverse('login'),
+            {'username': self.user.username, 'password': 'Login-password-123!'},
+        )
+        self.assertEqual(login_response.status_code, 403)
+
+        csrf_client.force_login(self.user)
+        logout_response = csrf_client.post(reverse('logout'))
+        self.assertEqual(logout_response.status_code, 403)
+        self.assertIn('_auth_user_id', csrf_client.session)
+
+
+class PatientRegistrationTests(TestCase):
+    password = 'Registration-Strong-482!'
+
+    def registration_data(self, **overrides):
+        data = {
+            'username': 'new-patient',
+            'national_id': '12345678',
+            'first_name': 'New',
+            'last_name': 'Patient',
+            'email': 'new.patient@example.com',
+            'phone': '87654321',
+            'birth_date': (
+                timezone.localdate() - timedelta(days=365 * 25)
+            ).isoformat(),
+            'password1': self.password,
+            'password2': self.password,
+        }
+        data.update(overrides)
+        return data
+
+    def test_registration_page_renders_all_fields_and_csrf(self):
+        response = self.client.get(reverse('register'))
+
+        self.assertEqual(response.status_code, 200)
+        for field in (
+            'username',
+            'national_id',
+            'first_name',
+            'last_name',
+            'email',
+            'phone',
+            'birth_date',
+            'password1',
+            'password2',
+            'csrfmiddlewaretoken',
+        ):
+            with self.subTest(field=field):
+                self.assertContains(response, f'name="{field}"')
+        self.assertContains(response, 'method="post"')
+        self.assertContains(response, reverse('login'))
+
+    def test_valid_registration_creates_patient_with_hashed_password(self):
+        response = self.client.post(
+            reverse('register'),
+            self.registration_data(),
+        )
+
+        self.assertRedirects(response, reverse('home'))
+        patient = Patient.objects.get(username='new-patient')
+        self.assertEqual(patient.national_id, '12345678')
+        self.assertEqual(patient.first_name, 'New')
+        self.assertEqual(patient.last_name, 'Patient')
+        self.assertEqual(patient.email, 'new.patient@example.com')
+        self.assertEqual(patient.phone, '87654321')
+        self.assertNotEqual(patient.password, self.password)
+        self.assertTrue(patient.check_password(self.password))
+
+    def test_successful_registration_redirects_to_home(self):
+        response = self.client.post(
+            reverse('register'),
+            self.registration_data(),
+        )
+
+        self.assertRedirects(response, reverse('home'))
+
+    def test_successful_registration_authenticates_the_patient(self):
+        response = self.client.post(
+            reverse('register'),
+            self.registration_data(),
+        )
+
+        patient = Patient.objects.get(username='new-patient')
+        self.assertEqual(
+            str(self.client.session['_auth_user_id']),
+            str(patient.pk),
+        )
+        home_response = self.client.get(reverse('home'))
+        self.assertEqual(home_response.context['user'].username, patient.username)
+        self.assertTrue(home_response.context['user'].is_authenticated)
+
+    def test_password_confirmation_mismatch_is_rejected(self):
+        response = self.client.post(
+            reverse('register'),
+            self.registration_data(password2='Different-Password-482!'),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('password2', response.context['form'].errors)
+        self.assertFalse(Patient.objects.filter(username='new-patient').exists())
+
+    def test_django_password_validators_reject_weak_passwords(self):
+        response = self.client.post(
+            reverse('register'),
+            self.registration_data(password1='123', password2='123'),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('password2', response.context['form'].errors)
+        self.assertFalse(Patient.objects.filter(username='new-patient').exists())
+
+    def test_duplicate_username_is_rejected(self):
+        User.objects.create_user(username='new-patient', password=self.password)
+
+        response = self.client.post(
+            reverse('register'),
+            self.registration_data(),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('username', response.context['form'].errors)
+        self.assertEqual(User.objects.filter(username='new-patient').count(), 1)
+
+    def test_duplicate_national_id_is_rejected(self):
+        Patient.objects.create(
+            username='existing-patient',
+            national_id='12345678',
+            birth_date=timezone.localdate() - timedelta(days=1),
+        )
+
+        response = self.client.post(
+            reverse('register'),
+            self.registration_data(),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('national_id', response.context['form'].errors)
+        self.assertFalse(Patient.objects.filter(username='new-patient').exists())
+
+    def test_invalid_national_id_is_rejected(self):
+        response = self.client.post(
+            reverse('register'),
+            self.registration_data(national_id='1234567a'),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('national_id', response.context['form'].errors)
+
+    def test_invalid_phone_number_is_rejected(self):
+        response = self.client.post(
+            reverse('register'),
+            self.registration_data(phone='1234abcd'),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('phone', response.context['form'].errors)
+
+    def test_non_past_birth_date_is_rejected(self):
+        response = self.client.post(
+            reverse('register'),
+            self.registration_data(
+                birth_date=timezone.localdate().isoformat(),
+            ),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('birth_date', response.context['form'].errors)
+
+    def test_missing_required_fields_are_reported(self):
+        response = self.client.post(reverse('register'), {})
+
+        self.assertEqual(response.status_code, 200)
+        for field in (
+            'username',
+            'national_id',
+            'first_name',
+            'last_name',
+            'email',
+            'phone',
+            'birth_date',
+            'password1',
+            'password2',
+        ):
+            with self.subTest(field=field):
+                self.assertIn(field, response.context['form'].errors)
+        self.assertFalse(Patient.objects.exists())
+
+    def test_authenticated_user_cannot_register_another_account(self):
+        user = User.objects.create_user(
+            username='already-logged-in',
+            password=self.password,
+        )
+        self.client.force_login(user)
+
+        response = self.client.get(reverse('register'))
+        post_response = self.client.post(
+            reverse('register'),
+            self.registration_data(),
+        )
+
+        self.assertRedirects(response, reverse('home'))
+        self.assertRedirects(post_response, reverse('home'))
+        self.assertFalse(Patient.objects.filter(username='new-patient').exists())
+
+    def test_get_request_does_not_create_an_account(self):
+        response = self.client.get(reverse('register'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(User.objects.filter(username='new-patient').exists())
+        self.assertFalse(Patient.objects.exists())
